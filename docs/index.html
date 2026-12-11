@@ -142,14 +142,21 @@ p{margin:0 0 1.05em}
      a 500px column and pushed the buttons past the fold. */
   .hero h1{max-width:none;font-size:clamp(2.1rem,3.6vw,2.92rem)}
 }
-.hero-shot{margin:0;border:1px solid var(--line-2);border-radius:var(--r);overflow:hidden;
-  box-shadow:0 30px 70px rgba(0,0,0,.55)}
-.hero-shot figcaption{padding:12px 15px;background:var(--surface);border-top:1px solid var(--line);
-  font-family:var(--mono);font-size:.76rem;color:var(--muted-2);letter-spacing:.03em}
-/* 16:9 box for the embed. aspect-ratio on the wrapper rather than a padding hack, and the iframe
-   fills it, so the player is responsive without a line of JavaScript. */
-.ratio{position:relative;aspect-ratio:16/9;background:var(--ink-2)}
-.ratio iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
+.reel{display:grid;gap:12px}
+.reel-head{font-family:var(--mono);font-size:.76rem;color:var(--muted-2);letter-spacing:.03em;margin:0 0 2px}
+/* One card per film: the 9:16 still on the left, what it is on the right. The whole card is the
+   link, and the still loads nothing from YouTube until it is clicked. */
+.reel-card{display:grid;grid-template-columns:132px minmax(0,1fr);background:var(--surface);
+  border:1px solid var(--line);border-radius:var(--r);overflow:hidden;color:var(--text);
+  box-shadow:0 18px 44px rgba(0,0,0,.45)}
+.reel-card:hover{text-decoration:none;border-color:var(--line-2);background:var(--surface-2)}
+.reel-card:hover .play{background:var(--amber);border-color:var(--amber)}
+.reel-card:hover .play::after{border-left-color:#100b00}
+.reel-card .thumb img{aspect-ratio:9/16;height:100%}
+.reel-card .play{width:34px;height:34px;left:auto;top:auto;right:8px;bottom:8px;transform:none}
+.reel-card .play::after{border-top-width:7px;border-bottom-width:7px;border-left-width:11px;margin-left:3px}
+.reel-card .tile-body{padding:14px 16px;align-self:center}
+.reel-card .tile-txt{font-size:.9rem}
 
 .cta-row{display:flex;flex-wrap:wrap;gap:12px;margin-top:24px;align-items:center}
 .btn{
@@ -367,22 +374,53 @@ footer a:hover{color:var(--text)}
     </p>
    </div>
 
-   <!-- HERO VIDEO — swap point.
-        This is the Socials Studio promo, standing in until the Project Bright promo exists.
-        When it does, change the embed id and the title below, and the <figcaption>. The Socials
-        promo also appears as a tile in the showcase, so the two are deliberately the same video
-        for now; swapping this one removes the duplication. -->
-   <figure class="hero-shot">
-     <div class="ratio">
-       <iframe
-         src="https://www.youtube-nocookie.com/embed/c7yJzrcxSYI?rel=0"
-         title="Claude Code Social Media Automation: YouTube, X, LinkedIn, Instagram &amp; Bluesky | Socials Studio"
-         allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-         referrerpolicy="strict-origin-when-cross-origin"
-         allowfullscreen></iframe>
-     </div>
-     <figcaption>Socials Studio — built with Project Bright</figcaption>
-   </figure>
+   <!-- THE REEL - three recent films made with Project Bright (2026-12). Each card is a still from
+        the film itself and links to it on YouTube; nothing loads from YouTube until it is clicked. -->
+   <div class="reel">
+     <p class="reel-head">Three recent films, all made with Project Bright</p>
+
+     <a class="reel-card" href="https://youtu.be/jiC49dBc6eo">
+       <span class="thumb">
+         <img src="assets/reel-roman.jpg" width="360" height="640" decoding="async"
+              alt="Still from the Roman telescope short: Hex the robot clings to a cartoon space telescope under the words GPT Astra 6.2 and NASA's $4.3 billion toy.">
+         <span class="play" aria-hidden="true"></span>
+       </span>
+       <span class="tile-body">
+         <span class="tile-kicker">Science short</span>
+         <span class="tile-title">NASA's Roman telescope, at home</span>
+         <span class="tile-txt">GPT Astra 6.2 finds a defect in NASA's raw sensor data, checks it and
+           recovers 3,538 real pixels. Every graphic is drawn from the data.</span>
+       </span>
+     </a>
+
+     <a class="reel-card" href="https://youtu.be/UUfzf867Bi8">
+       <span class="thumb">
+         <img src="assets/reel-mylondon.jpg" width="360" height="640" decoding="async"
+              alt="Still from the MyLondon promo: the camera flies over the Tower of London, rebuilt in the game.">
+         <span class="play" aria-hidden="true"></span>
+       </span>
+       <span class="tile-body">
+         <span class="tile-kicker">Game promo</span>
+         <span class="tile-title">MyLondon</span>
+         <span class="tile-txt">A camera flown through the game's own engine, frame by frame, past 24
+           London landmarks rebuilt by AI.</span>
+       </span>
+     </a>
+
+     <a class="reel-card" href="https://youtu.be/BGGrEu3HiN0">
+       <span class="thumb">
+         <img src="assets/reel-sprig.jpg" width="360" height="640" decoding="async"
+              alt="Still from the Sprig making-of: a bright 3D platformer level with the words Entire 3D game.">
+         <span class="play" aria-hidden="true"></span>
+       </span>
+       <span class="tile-body">
+         <span class="tile-kicker">Making-of</span>
+         <span class="tile-title">Sprig &amp; the Skyseed Isles</span>
+         <span class="tile-txt">Claude Fable 5.2 builds and plays its own 3D platformer for $28.60.
+           The whole build story in a minute.</span>
+       </span>
+     </a>
+   </div>
   </div>
 </section>
 
@@ -664,9 +702,8 @@ npm run dev     <span class="c"># opens Remotion Studio</span></code></pre>
 
     <p class="colophon">
       Project Bright is built with React and Remotion and released under the MIT licence. This
-      page carries no JavaScript of its own and sets no cookies. The video at the top is served by
-      YouTube in privacy-enhanced mode; the four below it are still images that load nothing from
-      YouTube until you click them.
+      page carries no JavaScript of its own and sets no cookies. Every video on it is shown as a
+      still image that loads nothing from YouTube until you click it.
     </p>
   </div>
 </footer>
