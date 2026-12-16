@@ -176,7 +176,10 @@ Keys are needed only when a step calls a paid service (voice, music, images, scr
 
 ```
 apps/claude-remotion/   the studio: Remotion compositions, the skills, the scripts
-apps/video-reviewer/    a React review UI, served by claude-remotion's serve-reviewer.mjs
+  tools/mixdesk/        the mixing desk: mix a film's audio against the picture, no re-render
+apps/video-reviewer/    the parts editor and review UI, served by claude-remotion's serve-reviewer.mjs
+motion/tools/unity-bridge/  render a Unity model's animation to frames for Remotion
+.claude/skills/         root skills, including driving Blender and Unity through MCP
 studio/                 how the studio works: file protocol, asset records, voice registry, tools
 docs/                   the public product page (GitHub Pages) — static HTML, no build step
 ops/, scripts/          operational helpers
@@ -189,14 +192,56 @@ timing, branding, explainers, social formats and structured storytelling — the
 and tested against real work. Claude reuses, combines, alters or ignores them as a request needs.
 They are production machinery, not a catalogue to choose from.
 
-Fifteen of them load as Claude Code skills: **15** (14 for video work under
-`apps/claude-remotion/.claude/skills/`, plus `extract-image-layers` at the root). A skill is
+Seventeen of them load as Claude Code skills: **17** (14 for video work under
+`apps/claude-remotion/.claude/skills/`, plus `extract-image-layers`, `blender-mcp-orchestrator` and
+`unity-mcp-playbook` at the root). A skill is
 production knowledge and workflow that Claude loads to do the work — you do not select one — and it
 is why a new request does not start from a blank prompt.
 
 A further **9** procedures are written up as loose `.md` files in the same directory and do **not**
 load; they are notes. The distinction matters: a skill in its own directory with a `SKILL.md` is
 loadable and will be used, a loose file will not be.
+
+## The tools
+
+Four tools built on real productions ship with the repository. Each has its own README.
+
+**The mixing desk** — `apps/claude-remotion/tools/mixdesk/`. An analogue-style console for mixing a
+film's audio *against the picture*. It plays a rough render muted and runs the raw stems through Web
+Audio, so a fader move is heard straight away instead of after a re-render. Real throw faders with an
+audio taper, cut and solo, per-channel meters, a master bus, and an automation editor drawn over each
+lane's waveform. Levels are written to a `mix.json`, and the composition renders from that same file
+through `src/mix/mix.ts`, so what you hear on the desk is what renders. No dependencies, no build.
+
+```bash
+cd apps/claude-remotion
+node tools/mixdesk/server.mjs --video out/<rough>.mp4 --mix src/mix/<film>.mix.json --sections <music-plan.json>
+# open http://127.0.0.1:5056
+```
+
+**The parts editor** — `apps/video-reviewer/` + `scripts/render-parts.mjs`. A long film is rendered in
+fingerprinted parts, and only the parts that changed render again. One changed chapter re-renders in a
+couple of minutes instead of a full 18-minute render. Each part is a slot in a timeline-and-grid editor with the
+whole film playing above it: approve or reject a part, re-render one part, rebuild the changed parts,
+or save to finals. Verdicts are written into the film's `VIDEO_RECORD.json`. A slot maker turns raw
+screen recordings into slots.
+
+```bash
+cd apps/video-reviewer && npm install && npm run build
+cd ../claude-remotion && node scripts/serve-reviewer.mjs    # open http://127.0.0.1:5199
+```
+
+**The engine bridge** — `motion/tools/unity-bridge/`. A JSON job (model, clip, camera, frames) becomes
+a C# render loop that runs inside a live Unity Editor and writes a PNG sequence, which the
+`BridgeSpinCube` composition places inside a video. The same composition takes a Blender-rendered
+sequence. Delivery is through [MCP for Unity](https://github.com/CoplayDev/unity-mcp).
+
+**Driving Blender and Unity from Claude** — two skills in `.claude/skills/`.
+`blender-mcp-orchestrator` drives a live Blender through
+[blender-mcp](https://github.com/ahujasid/blender-mcp): scene inspection, procedural and driver-based
+animation, asset generation and export to Unity. `unity-mcp-playbook` is what goes wrong in practice
+when driving Unity through MCP for Unity, and how to recognise it. Both connections are other
+people's open-source projects; install them separately.
 
 ## Honest limits
 
@@ -216,7 +261,13 @@ These are known and unfixed, and are listed so you find them here rather than by
   is wrong by construction. The frame budget is the authority; the read is measured after the fact.
 - **Voice tone is the hardest lever** and lands maybe a third of the time without careful direction.
 - **The human gate is load-bearing.** The automated judge pre-filters; it does not approve.
-- **Every composition in `src/Root.tsx` renders from a clean clone.** All eleven, with no key and
+- **The two bridge compositions need frames first.** `BridgeSpinCube` and `BridgeSpinCubeUnity`
+  read a PNG sequence from `public/bridge/`, which is not committed. Run a bridge job (Unity) or
+  render the sequence in Blender before rendering them.
+- **The mixing desk opens the film it was built on by default.** Pass `--video`, `--mix` and
+  `--sections` for your own. Desk effects (high-pass, compression) are not built: Remotion's
+  `<Audio>` has no effects API, so they have to be baked into the stems by ffmpeg.
+- **Every other composition in `src/Root.tsx` renders from a clean clone.** All eleven, with no key and
   no asset you have to go and find. That was not true until the consolidation passes: most of the
   55 compositions this repository once carried referenced locally generated media that was never
   committed, and the headline example died on a 404 before its first frame.
