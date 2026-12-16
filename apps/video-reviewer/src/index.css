@@ -59,3 +59,13 @@
 .driver-overlay {
   background: rgba(0, 0, 0, 0.32) !important;
 }
+
+/* the slot maker's timeline scrollbar — dark, to match the reviewer's ground */
+.slot-scroll { scrollbar-color: rgba(255, 255, 255, 0.18) transparent; scrollbar-width: thin; }
+
+/* The timeline's scrollbar: big enough to see and grab (operator 2026-10-22: "it needs a scroll bar in the ui") */
+.timeline-scroll { scrollbar-width: auto; scrollbar-color: #6366f1 #1f2937; }
+.timeline-scroll::-webkit-scrollbar { height: 14px; }
+.timeline-scroll::-webkit-scrollbar-track { background: #1f2937; border-radius: 7px; }
+.timeline-scroll::-webkit-scrollbar-thumb { background: #6366f1; border-radius: 7px; border: 2px solid #1f2937; }
+.timeline-scroll::-webkit-scrollbar-thumb:hover { background: #818cf8; }

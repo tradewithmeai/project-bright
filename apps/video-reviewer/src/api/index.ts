@@ -49,6 +49,9 @@ export const slotsApi = {
     api.post<Slot>(`/projects/${projectId}/slots/${slotId}/approve`, { text }),
   reject: (projectId: number, slotId: number, text?: string) =>
     api.post<Slot>(`/projects/${projectId}/slots/${slotId}/reject`, { text }),
+  /** A film's part: render just this part again, then re-join the film. */
+  rerender: (projectId: number, slotId: number) =>
+    api.post<{ job_id: number }>(`/projects/${projectId}/slots/${slotId}/rerender`, {}),
   selectAsset: (projectId: number, slotId: number, assetId: number) =>
     api.post<Slot>(`/projects/${projectId}/slots/${slotId}/select-asset`, { asset_id: assetId }),
   deselectAsset: (projectId: number, slotId: number) =>

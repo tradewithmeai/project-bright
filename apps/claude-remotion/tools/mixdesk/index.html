@@ -1,0 +1,951 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mix desk</title>
+<!--
+  The virtual mixing desk — task #71.
+
+  🔴 THE ONE PROMISE THIS PAGE MAKES IS THAT WHAT YOU HEAR IS WHAT WILL RENDER. Three measured facts
+  make that true, and breaking any of them silently breaks the desk:
+
+   1. Remotion sums overlapping audio LINEARLY (+6.02 dB for two identical sources, measured). Web
+      Audio does the same, so a GainNode graph predicts the render.
+   2. A MONO source loses 3.01 dB to an equal-power pan law on the way to a stereo output. Every
+      voice stem is mono. The render applies this itself; this page must apply it by hand — `PAN_LAW`
+      below. Remove it and the desk sits 3 dB loud on every voice lane.
+   3. Two `<Audio>` tags with the same src at the same offset are DEDUPLICATED by Remotion, not
+      summed. A lane cannot be doubled by mounting the same file twice.
+
+  ⚠️ THE MONITOR IS MUTED AND IS PICTURE ONLY. The rough render already has a voiceover baked in;
+  unmuting it would play that against the stems and double every line.
+
+  ⚠️ `gainAt` / `laneGainAt` below are a deliberate copy of `src/mix/mix.ts`. If the two ever
+  disagree the desk is lying about the render, so a change to one is a change to both.
+
+  ⚠️ SIGNAL PRESENCE IS METERED, NOT INFERRED. Each channel has its own analyser and its meter shows
+  the real post-fader level. An "is this lane in range" indicator derived from cue and length would
+  be cheaper, and would also cheerfully light up for a muted channel, a soloed-out channel, or a
+  stem that turns out to be silence. With twenty voice lanes overlapping a music bed, knowing which
+  ones are ACTUALLY making the sound you are hearing is the whole job.
+-->
+<style>
+  /*
+    Palette taken off a 1970s British console: blue-grey painted steel, ivory screen-printed
+    legends, and a small set of coloured button caps. The greys are warm-shifted and the legends are
+    off-white the way silkscreen ink ages.
+  */
+  :root {
+    --surround:   #16181b;
+    --panel:      #3d444c;   /* painted steel */
+    --panel-hi:   #4a525b;
+    --panel-lo:   #2b3037;
+    --groove:     #1b1e22;   /* fader slot, meter well */
+    --legend:     #ded9cb;   /* screen-printed ivory */
+    --legend-dim: #8d9099;
+    --tape:       #cfc4a0;   /* scribble-strip masking tape */
+    --ink:        #26251f;
+    --cut:        #c4402f;
+    --solo:       #e2a03c;
+    --sig:        #64bf6e;
+    --hot:        #e8d24a;
+    --over:       #e05138;
+    --rule:       #20242a;
+
+    --narrow: "Arial Narrow", "Helvetica Neue", Inter, sans-serif;
+    --mono: Consolas, "Cascadia Mono", ui-monospace, monospace;
+    --strip-w: 84px;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--surround); color: var(--legend);
+    font-family: var(--narrow); font-size: 13px;
+    display: grid; grid-template-rows: minmax(0, 1fr) auto auto; height: 100vh; overflow: hidden;
+  }
+  .legend { text-transform: uppercase; letter-spacing: .18em; font-size: 10px; color: var(--legend-dim); }
+
+  /* ── top: monitor + automation ─────────────────────────────────────────────────────────── */
+  .top { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); min-height: 0; }
+  .bay { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 12px; gap: 8px; }
+  .bay + .bay { border-left: 1px solid var(--rule); }
+  .bayhead { display: flex; align-items: baseline; gap: 12px; }
+  .bayhead h1 { margin: 0; font-size: 11px; letter-spacing: .22em; text-transform: uppercase; font-weight: 600; }
+  .bayhead .sub { font-family: var(--mono); font-size: 11px; color: var(--legend-dim); }
+  video, #c { width: 100%; flex: 1; min-height: 0; display: block; border: 1px solid var(--rule); border-radius: 2px; }
+  video { background: #000; object-fit: contain; }
+  #c { background: var(--groove); cursor: crosshair; }
+
+  /* ── scrub bar ─────────────────────────────────────────────────────────────────────────── */
+  .scrub { position: relative; height: 30px; background: var(--groove); border: 1px solid var(--rule); border-radius: 2px; cursor: pointer; overflow: hidden; }
+  .sect { position: absolute; top: 0; bottom: 0; border-right: 1px solid rgba(222,217,203,.14); overflow: hidden; }
+  .sect span {
+    position: absolute; left: 4px; top: 50%; transform: translateY(-50%);
+    font-family: var(--narrow); font-size: 9px; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--legend-dim); white-space: nowrap; pointer-events: none;
+  }
+  .sect.here { background: rgba(226,160,60,.14); }
+  .sect.here span { color: var(--solo); }
+  .head { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--sig); box-shadow: 0 0 6px var(--sig); pointer-events: none; }
+
+  /* ── transport ─────────────────────────────────────────────────────────────────────────── */
+  .transport {
+    display: flex; align-items: center; gap: 8px; padding: 9px 14px;
+    background: linear-gradient(var(--panel-hi), var(--panel));
+    border-top: 1px solid #565f69; border-bottom: 1px solid var(--rule);
+  }
+  button {
+    font-family: var(--narrow); text-transform: uppercase; letter-spacing: .1em; font-size: 11px;
+    color: var(--legend); background: linear-gradient(var(--panel-hi), var(--panel-lo));
+    border: 1px solid #1c2026; border-top-color: #626b76; border-radius: 3px;
+    padding: 7px 12px; cursor: pointer; box-shadow: 0 1px 0 rgba(0,0,0,.5);
+  }
+  button:hover { background: linear-gradient(#59626d, #343a42); }
+  button:active { box-shadow: inset 0 2px 4px rgba(0,0,0,.6); }
+  button:focus-visible { outline: 2px solid var(--solo); outline-offset: 2px; }
+  button.play { min-width: 86px; font-size: 12px; }
+  button.jog { font-family: var(--mono); letter-spacing: 0; padding: 7px 10px; }
+  .readout {
+    font-family: var(--mono); font-size: 15px; color: #b9f0c0; background: #12170f;
+    border: 1px solid #000; border-radius: 2px; padding: 5px 12px; letter-spacing: .04em;
+    box-shadow: inset 0 1px 6px rgba(0,0,0,.8);
+  }
+  .grow { flex: 1; }
+  #status { font-family: var(--mono); font-size: 11px; color: var(--legend-dim); }
+  #status.warn { color: var(--solo); }
+  .sep { width: 1px; align-self: stretch; background: var(--rule); margin: 0 4px; }
+
+  /* ── the console ───────────────────────────────────────────────────────────────────────── */
+  .console {
+    display: flex; align-items: stretch; gap: 3px; padding: 10px 12px 14px;
+    background:
+      repeating-linear-gradient(90deg, rgba(255,255,255,.012) 0 1px, transparent 1px 3px),
+      linear-gradient(var(--panel) 0%, #343a41 100%);
+    border-top: 1px solid #5a636e; overflow-x: auto; overflow-y: hidden;
+  }
+  .console::-webkit-scrollbar { height: 10px; }
+  .console::-webkit-scrollbar-thumb { background: var(--panel-lo); border-radius: 5px; }
+
+  .strip {
+    flex: 0 0 var(--strip-w); width: var(--strip-w);
+    display: flex; flex-direction: column; align-items: center; gap: 5px;
+    padding: 7px 5px 9px; border-radius: 3px;
+    background: linear-gradient(var(--panel-hi), var(--panel));
+    border: 1px solid #262b32; border-top-color: #6b747f;
+  }
+  /*
+    Channels only sit back while the desk is ROLLING. Dimming them at rest made the whole console
+    look disabled — there is nothing to contrast against when nothing is playing, so the effect
+    reads as "broken" rather than "not currently sounding".
+  */
+  body.rolling .strip { opacity: .55; filter: saturate(.6); }
+
+  /*
+    LIVE = this channel is putting signal into the mix right now. The strip comes up out of the
+    panel: full opacity, lit border, and the tape lights as if a lamp above the desk found it.
+    Everything not sounding sits back, so at a glance the desk shows you what you are hearing
+    rather than what exists.
+  */
+  body.rolling .strip.live {
+    opacity: 1; filter: none;
+    background: linear-gradient(#5b6673, #434b55);
+    border-color: var(--sig); border-top-color: #8fe098;
+    box-shadow: 0 0 0 1px rgba(100,191,110,.25), 0 0 14px rgba(100,191,110,.18);
+  }
+  .strip.live .tape { background: #efe6c2; box-shadow: 0 1px 3px rgba(0,0,0,.5), 0 0 10px rgba(226,160,60,.25); }
+  .strip.sel { border-color: var(--solo); }
+  .strip.sel.live { border-color: var(--solo); box-shadow: 0 0 0 1px rgba(226,160,60,.35), 0 0 14px rgba(100,191,110,.18); }
+  /*
+    The master is PINNED to the right edge. With twenty-odd channels the console scrolls, and a
+    master you have to go and find is a master you stop using — it is the one fader you reach for
+    from anywhere.
+  */
+  .strip.master {
+    flex-basis: 104px; width: 104px; margin-left: 14px;
+    background: linear-gradient(#525b66, #3a4149);
+    position: sticky; right: 0; z-index: 2;
+    box-shadow: -14px 0 18px -6px rgba(0,0,0,.55);
+  }
+  body.rolling .strip.master { opacity: 1; filter: none; }
+
+  .chno { font-family: var(--mono); font-size: 9px; color: var(--legend-dim); letter-spacing: .1em; }
+
+  /* THE SCRIBBLE STRIP — masking tape above the fader, written on in marker. Click to edit; it
+     saves into the lane's `note`, which is what the video record wants anyway. */
+  .tape {
+    width: 100%; min-height: 28px; padding: 3px 4px;
+    background: var(--tape); color: var(--ink);
+    font-family: var(--mono); font-size: 9px; line-height: 1.15; text-transform: uppercase;
+    word-break: break-word; text-align: center; cursor: text; border-radius: 1px;
+    box-shadow: 0 1px 2px rgba(0,0,0,.45), inset 0 0 0 1px rgba(0,0,0,.08);
+  }
+  .tape:focus { outline: 2px solid var(--solo); }
+  .tape.empty { color: #7d7659; }
+
+  .caps { display: flex; gap: 4px; width: 100%; }
+  .cap {
+    flex: 1; padding: 5px 0; border-radius: 2px; cursor: pointer;
+    font-size: 9px; letter-spacing: .1em; text-transform: uppercase; text-align: center;
+    color: #cfd3d8; background: linear-gradient(#454d57, #2c323a);
+    border: 1px solid #1b1f24; border-top-color: #5f6874;
+  }
+  .cap:focus-visible { outline: 2px solid var(--solo); outline-offset: 1px; }
+  .cap.on { color: #17110c; text-shadow: 0 1px 0 rgba(255,255,255,.25); }
+  .cap.cut.on { background: linear-gradient(#e0604d, var(--cut)); border-top-color: #f0937f; }
+  .cap.solo.on { background: linear-gradient(#f3bd63, var(--solo)); border-top-color: #ffd89a; }
+
+  .db {
+    font-family: var(--mono); font-size: 10px; color: #b9f0c0; background: #12170f;
+    border: 1px solid #000; border-radius: 2px; width: 100%; text-align: center; padding: 3px 0;
+    box-shadow: inset 0 1px 4px rgba(0,0,0,.8);
+  }
+
+  /* fader throw + meter, side by side the way they sit on a desk */
+  .throw { position: relative; flex: 1; width: 100%; min-height: 158px; touch-action: none; }
+  .slot {
+    position: absolute; left: 38%; top: 8px; bottom: 8px; width: 7px; transform: translateX(-50%);
+    background: var(--groove); border-radius: 4px;
+    box-shadow: inset 0 0 4px #000, inset 0 1px 0 rgba(0,0,0,.9);
+  }
+  .scale { position: absolute; left: 0; right: 26px; top: 8px; bottom: 8px; pointer-events: none; }
+  .tick { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid rgba(222,217,203,.16); }
+  .tick.unity { border-top-color: rgba(226,160,60,.7); }
+  .tick span { position: absolute; right: 1px; top: -6px; font-family: var(--mono); font-size: 7px; color: var(--legend-dim); }
+  .tick.unity span { color: var(--solo); }
+  .cap-knob {
+    position: absolute; left: 38%; width: 34px; height: 17px; transform: translate(-50%, 50%);
+    background: linear-gradient(#5b636d 0%, #2a2f36 48%, #454d56 52%, #22262c 100%);
+    border: 1px solid #14171a; border-radius: 3px; cursor: grab;
+    box-shadow: 0 2px 4px rgba(0,0,0,.6);
+  }
+  .cap-knob::after {
+    content: ""; position: absolute; left: 3px; right: 3px; top: 50%; height: 2px;
+    background: #e8e4d9; transform: translateY(-50%); border-radius: 1px;
+    box-shadow: 0 0 3px rgba(232,228,217,.5);
+  }
+  .cap-knob:active { cursor: grabbing; }
+  .cap-knob:focus-visible { outline: 2px solid var(--solo); outline-offset: 2px; }
+
+  .meter {
+    position: absolute; right: 2px; top: 8px; bottom: 8px; width: 11px;
+    background: var(--groove); border-radius: 2px; overflow: hidden;
+    box-shadow: inset 0 0 4px #000;
+  }
+  .meter i {
+    position: absolute; left: 1px; right: 1px; bottom: 1px; height: 0;
+    background: linear-gradient(to top, var(--sig) 0%, var(--sig) 62%, var(--hot) 82%, var(--over) 100%);
+    border-radius: 1px;
+  }
+  .meter u {  /* peak-hold tick — a level that flashes past is still a level you need to see */
+    position: absolute; left: 1px; right: 1px; height: 2px; bottom: 0;
+    background: var(--legend); opacity: 0;
+  }
+
+  .rst {
+    width: 100%; padding: 3px 0; border-radius: 2px; cursor: pointer;
+    font-size: 8px; letter-spacing: .14em; text-transform: uppercase; text-align: center;
+    color: var(--legend-dim); background: linear-gradient(#3c434c, #272c33);
+    border: 1px solid #1b1f24; border-top-color: #565e69;
+  }
+  .rst:hover { color: var(--legend); }
+  .rst:focus-visible { outline: 2px solid var(--solo); outline-offset: 1px; }
+
+  /*
+    LOCKED IS THE DEFAULT. The desk spends most of its life being listened to rather than changed,
+    and a fader you can nudge while reaching for the transport is a mix you have altered without
+    meaning to. Edit unlocks it, and the console says so.
+  */
+  body:not(.editing) .cap-knob { cursor: default; }
+  body:not(.editing) .rst,
+  body:not(.editing) .cap { opacity: .45; cursor: default; }
+  body:not(.editing) #c { cursor: default; }
+  body.editing .console { box-shadow: inset 0 3px 0 -1px var(--solo); }
+  button.lit { color: #17110c; background: linear-gradient(#f3bd63, var(--solo)); border-top-color: #ffd89a; }
+  button.arm { color: #fff; background: linear-gradient(#d9604f, var(--cut)); border-top-color: #f0937f; }
+
+  .hint { font-family: var(--mono); font-size: 10px; color: var(--legend-dim); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="top">
+  <section class="bay">
+    <div class="bayhead"><h1>Monitor</h1><span class="sub" id="videoName">—</span></div>
+    <video id="v" muted playsinline></video>
+    <div class="scrub" id="scrub"><div class="head" id="head"></div></div>
+  </section>
+
+  <section class="bay">
+    <div class="bayhead"><h1>Channel · waveform &amp; level</h1><span class="sub" id="curveName">—</span></div>
+    <canvas id="c"></canvas>
+    <div class="hint">Click the waveform to add a level point · drag to move it · shift-click for an instant change · right-click to remove</div>
+    <div class="hint" id="curveInfo"></div>
+  </section>
+</div>
+
+<div class="transport">
+  <button class="jog" id="toStart" title="Start (Home)">|◀</button>
+  <button class="jog" id="back5" title="Back 5 seconds (shift + ←)">◀◀ 5s</button>
+  <button class="jog" id="back1" title="Back 1 second (←)">◀ 1s</button>
+  <button class="play" id="play">▶ Play</button>
+  <button class="jog" id="fwd1" title="Forward 1 second (→)">1s ▶</button>
+  <button class="jog" id="fwd5" title="Forward 5 seconds (shift + →)">5s ▶▶</button>
+  <div class="sep"></div>
+  <div class="readout" id="clock">00:00.00 · f0</div>
+  <span class="legend" id="where">—</span>
+  <span class="grow"></span>
+  <span id="status"></span>
+  <button id="resetAll" title="Put every channel back to its last exported state">Reset all</button>
+  <button id="edit" title="Unlock the faders">Edit</button>
+  <button id="export" title="Write the mix to disk">Export</button>
+</div>
+
+<div class="console" id="console"></div>
+
+<script>
+const FPS = 30;
+
+/**
+ * Equal-power pan law, MONO lanes only.
+ * Measured: Remotion renders a mono source 3.01 dB down into a stereo output. Without this the desk
+ * is 3 dB loud on every voice lane and every level set here is wrong in the render.
+ */
+const PAN_LAW = Math.SQRT1_2;
+
+/**
+ * Fader taper. A real throw is not linear in gain — most of its travel sits between about −20 and
+ * +6 dB so the useful range gets the resolution. Unity is at 75% of the throw and marked on the
+ * scale, the way a hardware fader has a detent there.
+ */
+const P_UNITY = 0.75, TOP_DB = 6, FLOOR_DB = 70, CURVE = 1.7;
+const posToDb = (p) => {
+  if (p <= 0.015) return -Infinity;
+  if (p >= P_UNITY) return ((p - P_UNITY) / (1 - P_UNITY)) * TOP_DB;
+  return -Math.pow((P_UNITY - p) / P_UNITY, CURVE) * FLOOR_DB;
+};
+const dbToPos = (db) => {
+  if (!isFinite(db)) return 0;
+  if (db >= 0) return P_UNITY + (db / TOP_DB) * (1 - P_UNITY);
+  return P_UNITY - Math.pow(Math.min(1, -db / FLOOR_DB), 1 / CURVE) * P_UNITY;
+};
+const dbToGain = (db) => (isFinite(db) ? Math.pow(10, db / 20) : 0);
+const gainToDb = (g) => (g > 0 ? 20 * Math.log10(g) : -Infinity);
+const showDb = (g) => { const d = gainToDb(g); return isFinite(d) ? (d > 0 ? "+" : "") + d.toFixed(1) : "-∞"; };
+
+const $ = (s) => document.querySelector(s);
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+
+let mix = null, sections = [], buffers = new Map(), chains = new Map(), ctx = null;
+let playing = false, sel = null, sources = [], strips = new Map();
+
+/** Faders are locked until Edit is pressed — see the CSS note on `body.editing`. */
+let editing = false;
+
+/**
+ * The last exported state, for Reset.
+ *
+ * Reset means "put this back to how it was when I last wrote it out", not "zero the channel". After
+ * ten minutes of dragging, the thing you want back is the mix you had, and zeroing would take the
+ * music bed to unity — a good deal louder than it should ever sit.
+ */
+let saved = null;
+const snapshot = () => JSON.parse(JSON.stringify(mix));
+
+const video = $("#v");
+const status = (m, warn) => { const el = $("#status"); el.textContent = m; el.classList.toggle("warn", !!warn); };
+
+// ── the same maths the composition uses (src/mix/mix.ts) ────────────────────────────────────────
+function gainAt(points, frame) {
+  if (!points || points.length === 0) return 1;
+  if (frame <= points[0].frame) return points[0].gain;
+  const last = points[points.length - 1];
+  if (frame >= last.frame) return last.gain;
+  for (let i = 1; i < points.length; i++) {
+    const b = points[i];
+    if (frame > b.frame) continue;
+    const a = points[i - 1];
+    if (b.ramp === false) return a.gain;
+    const span = b.frame - a.frame;
+    if (span <= 0) return b.gain;
+    return a.gain + ((b.gain - a.gain) * (frame - a.frame)) / span;
+  }
+  return last.gain;
+}
+const hasSolo = () => mix.lanes.some((l) => l.solo);
+function laneGainAt(lane, frame) {
+  if (lane.mute) return 0;
+  if (hasSolo() && !lane.solo) return 0;
+  return lane.gain * gainAt(lane.automation, frame) * mix.master.gain * gainAt(mix.master.automation, frame);
+}
+
+// ── load ────────────────────────────────────────────────────────────────────────────────────────
+async function load() {
+  const s = await (await fetch("/api/session")).json();
+  if (s.error) return status(s.error, true);
+  mix = s.mix;
+  sections = s.sections || [];
+  $("#videoName").textContent = s.videoPath;
+  if (s.videoMissing) status("No rough render at " + s.videoPath + " — faders work, but there is no picture to mix against.", true);
+  else video.src = s.video;
+
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  saved = snapshot();
+  sel = mix.lanes[0]?.id ?? null;
+  buildConsole();
+  buildScrub();
+  drawCurve();
+
+  // One persistent chain per lane: gain → analyser → out. Sources are transient and plug into it,
+  // so a meter exists whether or not anything is currently playing through it.
+  for (const lane of mix.lanes) {
+    const gain = ctx.createGain();
+    const an = ctx.createAnalyser();
+    an.fftSize = 1024; an.smoothingTimeConstant = 0.6;
+    gain.connect(an).connect(ctx.destination);
+    chains.set(lane.id, { gain, an, data: new Float32Array(an.fftSize), peak: 0, peakAt: 0 });
+  }
+
+  let done = 0;
+  status("Loading " + mix.lanes.length + " stems…");
+  await Promise.all(mix.lanes.map(async (l) => {
+    try {
+      const res = await fetch("/stem/" + l.stem);
+      buffers.set(l.id, await ctx.decodeAudioData(await res.arrayBuffer()));
+    } catch { status("Could not load " + l.stem, true); }
+    status("Loading stems… " + (++done) + "/" + mix.lanes.length);
+  }));
+  const mono = mix.lanes.filter((l) => l.channels === 1).length;
+  status(mix.lanes.length + " channels ready · " + mono + " mono, pan law applied");
+}
+
+// ── transport ───────────────────────────────────────────────────────────────────────────────────
+const stopSources = () => { sources.forEach((s) => { try { s.stop(); } catch {} }); sources = []; };
+
+function play() {
+  if (ctx.state === "suspended") ctx.resume();
+  stopSources();
+  const t0 = video.currentTime;
+  const when = ctx.currentTime + 0.06;   // scheduling headroom, so nothing starts already late
+
+  for (const lane of mix.lanes) {
+    const buf = buffers.get(lane.id), chain = chains.get(lane.id);
+    if (!buf || !chain) continue;
+    const laneStart = lane.cue / FPS;
+    if (laneStart + buf.duration <= t0) continue;
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(chain.gain);
+    const startAt = when + Math.max(0, laneStart - t0);
+    scheduleGain(chain.gain, lane, startAt, Math.max(t0, laneStart), lane.channels === 1 ? PAN_LAW : 1);
+    src.start(startAt, Math.max(0, t0 - laneStart));
+    sources.push(src);
+  }
+  video.play();
+  playing = true;
+  document.body.classList.add("rolling");
+  $("#play").textContent = "❚❚ Pause";
+}
+
+/**
+ * Write a lane's automation onto its GainNode as scheduled events, so ramps are sample-accurate
+ * rather than polled.
+ *
+ * A step (`ramp:false`) becomes two events a millisecond apart — hold, then jump — because a bare
+ * `setValueAtTime` after a ramp would be interpolated from wherever that ramp left off.
+ */
+function scheduleGain(node, lane, startAt, t0, law) {
+  const p = node.gain;
+  const at = (frame) => startAt + Math.max(0, frame / FPS - t0);
+  p.cancelScheduledValues(0);
+  p.setValueAtTime(laneGainAt(lane, Math.round(t0 * FPS)) * law, startAt);
+  for (const pt of lane.automation || []) {
+    if (pt.frame / FPS < t0) continue;
+    const v = laneGainAt(lane, pt.frame) * law;
+    if (pt.ramp === false) {
+      p.setValueAtTime(laneGainAt(lane, pt.frame - 1) * law, Math.max(startAt, at(pt.frame) - 0.001));
+      p.setValueAtTime(v, at(pt.frame));
+    } else {
+      p.linearRampToValueAtTime(v, at(pt.frame));
+    }
+  }
+}
+
+function pause() {
+  stopSources(); video.pause(); playing = false;
+  document.body.classList.remove("rolling");
+  $("#play").textContent = "▶ Play";
+}
+
+/** Seek and, if rolling, restart the stems from the new position so audio and picture stay together. */
+function seek(t) {
+  const dur = video.duration || 132;
+  video.currentTime = Math.max(0, Math.min(dur - 0.05, t));
+  if (playing) { stopSources(); play(); } else drawCurve();
+}
+const nudge = (d) => seek((video.currentTime || 0) + d);
+
+$("#play").onclick = () => (playing ? pause() : play());
+$("#toStart").onclick = () => seek(0);
+$("#back5").onclick = () => nudge(-5);
+$("#back1").onclick = () => nudge(-1);
+$("#fwd1").onclick = () => nudge(1);
+$("#fwd5").onclick = () => nudge(5);
+
+// Keyboard, so you can keep your eyes on the picture. Ignored while typing on a scribble strip.
+window.addEventListener("keydown", (e) => {
+  if (e.target.isContentEditable) return;
+  if (e.code === "Space") { e.preventDefault(); playing ? pause() : play(); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); nudge(e.shiftKey ? -5 : -1); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); nudge(e.shiftKey ? 5 : 1); }
+  else if (e.key === "Home") { e.preventDefault(); seek(0); }
+});
+
+/** Re-apply levels to whatever is sounding, so a fader move is heard as you make it. */
+function live() {
+  if (!playing) return;
+  const t = video.currentTime;
+  for (const lane of mix.lanes) {
+    const chain = chains.get(lane.id);
+    if (chain) scheduleGain(chain.gain, lane, ctx.currentTime, t, lane.channels === 1 ? PAN_LAW : 1);
+  }
+}
+
+// ── scrub bar ───────────────────────────────────────────────────────────────────────────────────
+function buildScrub() {
+  const bar = $("#scrub");
+  const total = sections.reduce((n, s) => n + s.frames, 0) || 3960;
+  bar.querySelectorAll(".sect").forEach((n) => n.remove());
+  for (const s of sections) {
+    const d = document.createElement("div");
+    d.className = "sect";
+    d.style.left = (s.start / total) * 100 + "%";
+    d.style.width = (s.frames / total) * 100 + "%";
+    d.innerHTML = `<span>${s.name}</span>`;
+    d._s = s;
+    bar.appendChild(d);
+  }
+  bar.onclick = (e) => {
+    const r = bar.getBoundingClientRect();
+    seek((clamp01((e.clientX - r.left) / r.width) * total) / FPS);
+  };
+}
+
+// ── channel strips ──────────────────────────────────────────────────────────────────────────────
+const SCALE = [[6, "+6"], [3, "+3"], [0, "0"], [-5, "5"], [-10, "10"], [-20, "20"], [-30, "30"], [-50, "50"]];
+
+function strip(lane, index) {
+  const isMaster = !lane;
+  const target = isMaster ? mix.master : lane;
+  const el = document.createElement("div");
+  el.className = "strip" + (!isMaster && lane.id === sel ? " sel" : "") + (isMaster ? " master" : "");
+
+  const ticks = SCALE.map(([db, label]) =>
+    `<div class="tick${db === 0 ? " unity" : ""}" style="bottom:${dbToPos(db) * 100}%"><span>${label}</span></div>`).join("");
+
+  el.innerHTML = `
+    <div class="chno">${isMaster ? "MAIN" : String(index + 1).padStart(2, "0")}</div>
+    <div class="tape${isMaster || lane.note ? "" : " empty"}" contenteditable="${!isMaster}" spellcheck="false"
+      >${isMaster ? "MASTER" : (lane.note || lane.id.replace(/^vo\./, ""))}</div>
+    <div class="caps">${isMaster ? "" :
+      `<div class="cap cut${lane.mute ? " on" : ""}" tabindex="0" role="button" aria-pressed="${!!lane.mute}">Cut</div>
+       <div class="cap solo${lane.solo ? " on" : ""}" tabindex="0" role="button" aria-pressed="${!!lane.solo}">Solo</div>`}</div>
+    <div class="rst" tabindex="0" role="button" title="Reset this channel to its last exported state">Reset</div>
+    <div class="db">${showDb(target.gain)}</div>
+    <div class="throw">
+      <div class="slot"></div>
+      <div class="scale">${ticks}</div>
+      <div class="cap-knob" tabindex="0" role="slider" aria-label="${isMaster ? "Master" : lane.id} fader"
+           aria-valuetext="${showDb(target.gain)} dB"></div>
+      <div class="meter"><i></i><u></u></div>
+    </div>
+    <div class="legend">${isMaster ? "Bus" : (lane.channels === 1 ? "Mono" : "St")}</div>`;
+
+  const tape = el.querySelector(".tape"), dbEl = el.querySelector(".db");
+  const knob = el.querySelector(".cap-knob"), thr = el.querySelector(".throw");
+
+  // The 8px insets match the slot's, so the cap travels exactly the length of the printed scale,
+  // and the +50% Y translate means the value set is the cap's CENTRE line — the line you read.
+  const place = () => {
+    knob.style.bottom = `calc(8px + (100% - 16px) * ${dbToPos(gainToDb(target.gain))})`;
+    dbEl.textContent = showDb(target.gain);
+    knob.setAttribute("aria-valuetext", showDb(target.gain) + " dB");
+  };
+  place();
+
+  const setFromY = (clientY) => {
+    const r = thr.getBoundingClientRect();
+    target.gain = Number(dbToGain(posToDb(clamp01(1 - (clientY - r.top - 8) / (r.height - 16)))).toFixed(4));
+    place(); live(); if (!isMaster && lane.id === sel) drawCurve();
+  };
+
+  /*
+    🔴 THE FADER MUST SURVIVE THE WHOLE DRAG, WHICH MEANS NOTHING HERE MAY REBUILD THE CONSOLE.
+    The first version rebuilt every strip on selection, cut and solo. Pressing a fader selects its
+    channel, so the drag destroyed the very element it had captured the pointer on: the cap jumped
+    once and then went dead, which reads exactly like a control that snaps to preset positions.
+    Selection and cap states are now toggled in place. Rebuilding is a load-time job only.
+  */
+  knob.addEventListener("pointerdown", (e) => {
+    if (!editing) return;
+    e.stopPropagation();
+    knob.setPointerCapture(e.pointerId);
+    const move = (ev) => setFromY(ev.clientY);
+    const up = () => {
+      knob.releasePointerCapture(e.pointerId);
+      knob.removeEventListener("pointermove", move);
+      knob.removeEventListener("pointerup", up);
+      knob.removeEventListener("pointercancel", up);
+    };
+    knob.addEventListener("pointermove", move);
+    knob.addEventListener("pointerup", up);
+    knob.addEventListener("pointercancel", up);
+  });
+  thr.addEventListener("pointerdown", (e) => {
+    if (!editing || e.target === knob) return;
+    e.stopPropagation();
+    setFromY(e.clientY);
+  });
+  knob.addEventListener("keydown", (e) => {
+    if (!editing) return;
+    const step = e.shiftKey ? 0.1 : 1;
+    const d = gainToDb(target.gain), base = isFinite(d) ? d : -FLOOR_DB;
+    if (e.key === "ArrowUp") target.gain = dbToGain(Math.min(TOP_DB, base + step));
+    else if (e.key === "ArrowDown") target.gain = dbToGain(base - step);
+    else return;
+    e.preventDefault(); e.stopPropagation();
+    place(); live(); if (!isMaster && lane.id === sel) drawCurve();
+  });
+
+  el._place = place;
+  if (!isMaster) {
+    const cut = el.querySelector(".cut"), solo = el.querySelector(".solo"), rst = el.querySelector(".rst");
+    cut.onclick = (e) => { e.stopPropagation(); if (!editing) return; lane.mute = !lane.mute; cut.classList.toggle("on", lane.mute); cut.setAttribute("aria-pressed", !!lane.mute); live(); };
+    solo.onclick = (e) => { e.stopPropagation(); if (!editing) return; lane.solo = !lane.solo; solo.classList.toggle("on", lane.solo); solo.setAttribute("aria-pressed", !!lane.solo); live(); };
+    rst.onclick = (e) => { e.stopPropagation(); resetLane(lane.id); };
+    [cut, solo, rst].forEach((c) =>
+      c.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ev.stopPropagation(); c.click(); } }));
+    tape.addEventListener("blur", () => { const t = tape.textContent.trim(); lane.note = t; tape.classList.toggle("empty", !t); });
+    el.addEventListener("pointerdown", (e) => { if (e.target === tape) return; select(lane.id); });
+    el._lane = lane;
+    el._fill = el.querySelector(".meter i");
+    el._peak = el.querySelector(".meter u");
+    el._cut = cut; el._solo = solo; el._tape = tape;
+    strips.set(lane.id, el);
+  }
+  return el;
+}
+
+function buildConsole() {
+  const host = $("#console");
+  host.innerHTML = "";
+  strips.clear();
+  mix.lanes.forEach((l, i) => host.appendChild(strip(l, i)));
+  host.appendChild(strip(null, -1));
+  setEditing(editing);
+}
+
+/** Selection is a class toggle, never a rebuild — see the fader note above. */
+function select(id) {
+  if (sel === id) return;
+  sel = id;
+  strips.forEach((el, key) => el.classList.toggle("sel", key === id));
+  peaks.delete("__none__");
+  drawCurve();
+}
+
+/** Repaint one strip from its lane, without touching the DOM around it. */
+function refresh(id) {
+  const el = strips.get(id);
+  if (!el) return;
+  const lane = el._lane;
+  el._place();
+  el._cut.classList.toggle("on", !!lane.mute);
+  el._solo.classList.toggle("on", !!lane.solo);
+  el._tape.textContent = lane.note || lane.id.replace(/^vo\./, "");
+  el._tape.classList.toggle("empty", !lane.note);
+}
+
+// ── reset ───────────────────────────────────────────────────────────────────────────────────────
+function resetLane(id) {
+  if (!editing) return;
+  const from = saved.lanes.find((l) => l.id === id);
+  const to = mix.lanes.find((l) => l.id === id);
+  if (!from || !to) return;
+  to.gain = from.gain;
+  to.automation = JSON.parse(JSON.stringify(from.automation || []));
+  to.mute = from.mute; to.solo = from.solo; to.note = from.note;
+  refresh(id); live(); if (id === sel) drawCurve();
+  status(id + " reset to its last exported state");
+}
+
+let armed = false;
+$("#resetAll").onclick = () => {
+  if (!editing) return status("Press Edit first.", true);
+  // Two presses, because this throws away everything since the last export and there is no undo.
+  if (!armed) {
+    armed = true;
+    $("#resetAll").textContent = "Confirm reset all";
+    $("#resetAll").classList.add("arm");
+    setTimeout(() => { if (armed) { armed = false; $("#resetAll").textContent = "Reset all"; $("#resetAll").classList.remove("arm"); } }, 4000);
+    return;
+  }
+  armed = false;
+  $("#resetAll").textContent = "Reset all";
+  $("#resetAll").classList.remove("arm");
+  mix.master = JSON.parse(JSON.stringify(saved.master));
+  mix.lanes.forEach((l) => resetLaneQuiet(l.id));
+  buildConsole(); live(); drawCurve();
+  status("All channels reset to the last exported state");
+};
+function resetLaneQuiet(id) {
+  const from = saved.lanes.find((l) => l.id === id), to = mix.lanes.find((l) => l.id === id);
+  if (!from || !to) return;
+  to.gain = from.gain;
+  to.automation = JSON.parse(JSON.stringify(from.automation || []));
+  to.mute = from.mute; to.solo = from.solo; to.note = from.note;
+}
+
+// ── edit mode ───────────────────────────────────────────────────────────────────────────────────
+function setEditing(on) {
+  editing = on;
+  document.body.classList.toggle("editing", on);
+  $("#edit").classList.toggle("lit", on);
+  $("#edit").textContent = on ? "Editing" : "Edit";
+  strips.forEach((el) => el._tape.setAttribute("contenteditable", String(on)));
+}
+$("#edit").onclick = () => {
+  setEditing(!editing);
+  status(editing ? "Faders unlocked. Export when you are happy with it." : "Faders locked.");
+};
+
+// ── automation ──────────────────────────────────────────────────────────────────────────────────
+const cv = $("#c");
+const laneOf = (id) => mix.lanes.find((l) => l.id === id);
+let drag = null;
+const GMAX = 1.5;
+const totalFrames = () => Math.round((video.duration || 132) * FPS);
+
+/**
+ * The channel view spans THIS LANE, not the whole film.
+ *
+ * 🔴 A voice line is 100–300 frames inside a 3960-frame cut, so a full-timeline view drew its
+ * waveform as a 4%-wide sliver with nothing usable in it. Automation outside a stem's own extent
+ * does nothing anyway — there is no audio there to raise or lower — so the useful window is the
+ * lane, with a little air either side. The music bed spans the film, so for that lane this comes
+ * out as the whole timeline regardless.
+ */
+function view() {
+  const lane = laneOf(sel);
+  const pad = Math.max(15, Math.round(lane.frames * 0.06));
+  return { a: Math.max(0, lane.cue - pad), b: Math.min(totalFrames(), lane.cue + lane.frames + pad) };
+}
+
+function drawCurve() {
+  if (!mix || !sel) return;
+  const lane = laneOf(sel);
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = cv.clientWidth * dpr; cv.height = cv.clientHeight * dpr;
+  const g = cv.getContext("2d"); g.scale(dpr, dpr);
+  const W = cv.clientWidth, H = cv.clientHeight;
+  const { a, b } = view(), span = Math.max(1, b - a);
+  const x = (f) => ((f - a) / span) * W, y = (v) => H - (v / GMAX) * H;
+  g.clearRect(0, 0, W, H);
+
+  // section boundaries that fall inside the view, so a curve is drawn against the cut
+  g.strokeStyle = "rgba(222,217,203,.14)"; g.lineWidth = 1;
+  g.font = "9px Consolas, monospace"; g.fillStyle = "rgba(222,217,203,.35)";
+  for (const s of sections) {
+    if (s.start < a || s.start > b) continue;
+    g.beginPath(); g.moveTo(x(s.start), 0); g.lineTo(x(s.start), H); g.stroke();
+    g.fillText(s.name, x(s.start) + 3, H - 4);
+  }
+
+  g.strokeStyle = "rgba(222,217,203,.18)"; g.setLineDash([3, 5]);
+  g.beginPath(); g.moveTo(0, y(1)); g.lineTo(W, y(1)); g.stroke(); g.setLineDash([]);
+
+  // the stem's own extent…
+  g.fillStyle = "rgba(100,191,110,.08)";
+  g.fillRect(x(lane.cue), 0, Math.max(2, x(lane.cue + lane.frames) - x(lane.cue)), H);
+
+  // …and the audio inside it, so the curve is drawn against the phrase rather than against nothing
+  const pk = peaksFor(lane.id);
+  if (pk) {
+    const x0 = x(lane.cue), x1 = x(lane.cue + lane.frames), mid = H / 2, amp = H * 0.44;
+    g.fillStyle = "rgba(160,196,232,.34)";
+    for (let px = Math.max(0, Math.floor(x0)); px <= Math.min(W, x1); px++) {
+      const v = pk[Math.min(pk.length - 1, Math.floor(((px - x0) / Math.max(1, x1 - x0)) * pk.length))];
+      const h = Math.max(0.5, v * amp);
+      g.fillRect(px, mid - h, 1, h * 2);
+    }
+  }
+
+  g.strokeStyle = "#e2a03c"; g.lineWidth = 2; g.beginPath();
+  for (let px = 0; px <= W; px += 2) {
+    const v = lane.gain * gainAt(lane.automation, a + (px / W) * span);
+    px === 0 ? g.moveTo(px, y(v)) : g.lineTo(px, y(v));
+  }
+  g.stroke();
+
+  for (const p of lane.automation || []) {
+    g.fillStyle = p.ramp === false ? "#c4402f" : "#e2a03c";
+    g.beginPath(); g.arc(x(p.frame), y(lane.gain * p.gain), 5, 0, 7); g.fill();
+  }
+
+  const pf = (video.currentTime || 0) * FPS;
+  if (pf >= a && pf <= b) {
+    g.strokeStyle = "#64bf6e"; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(x(pf), 0); g.lineTo(x(pf), H); g.stroke();
+  }
+
+  $("#curveName").textContent = lane.id;
+  $("#curveInfo").textContent =
+    `${lane.stem} · in at f${lane.cue} · ${lane.frames}f · ` +
+    `${lane.channels === 1 ? "mono, −3.01 dB pan law" : "stereo"} · fader ${showDb(lane.gain)} dB · ` +
+    `${(lane.automation || []).length} points · view f${a}–f${b}`;
+}
+
+/** Canvas x ⇄ frame, using the same window as `drawCurve` so clicks land where they look. */
+const xToFrame = (mx) => { const { a, b } = view(); return Math.round(a + clamp01(mx / cv.clientWidth) * (b - a)); };
+const frameToX = (f) => { const { a, b } = view(); return ((f - a) / Math.max(1, b - a)) * cv.clientWidth; };
+
+/**
+ * Peak envelope for a stem, cached per lane.
+ *
+ * 🔴 THE WAVEFORM IS WHY THE CURVE EDITOR IS USABLE. Drawing a gain curve against an empty field
+ * means guessing where the words are — you end up scrubbing back and forth to find the start of a
+ * line so you can duck just before it. With the waveform under it you can see the phrase and put
+ * the point on it. This is also where a baked effect will show itself when effects land: a
+ * high-pass or a compressor changes this shape, so an A/B is visible and not just audible.
+ *
+ * Computed once per lane at a fixed resolution and resampled when drawn, because the canvas is
+ * redrawn every animation frame and a full-buffer scan per frame would stall the page.
+ */
+const PEAK_BUCKETS = 3000;
+const peaks = new Map();
+function peaksFor(laneId) {
+  if (peaks.has(laneId)) return peaks.get(laneId);
+  const buf = buffers.get(laneId);
+  if (!buf) return null;
+  const ch = buf.getChannelData(0);
+  const per = Math.max(1, Math.floor(ch.length / PEAK_BUCKETS));
+  const out = new Float32Array(PEAK_BUCKETS);
+  for (let b = 0; b < PEAK_BUCKETS; b++) {
+    let hi = 0;
+    const s = b * per, e = Math.min(ch.length, s + per);
+    for (let i = s; i < e; i++) { const v = Math.abs(ch[i]); if (v > hi) hi = v; }
+    out[b] = hi;
+  }
+  peaks.set(laneId, out);
+  return out;
+}
+
+const pickPoint = (lane, mx, my) => {
+  const H = cv.clientHeight;
+  return (lane.automation || []).find((p) =>
+    Math.hypot(frameToX(p.frame) - mx, H - ((lane.gain * p.gain) / GMAX) * H - my) < 9);
+};
+
+cv.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  if (!editing) return;
+  const lane = laneOf(sel), r = cv.getBoundingClientRect();
+  const p = pickPoint(lane, e.clientX - r.left, e.clientY - r.top);
+  if (p) { lane.automation = lane.automation.filter((q) => q !== p); live(); drawCurve(); }
+});
+
+cv.addEventListener("mousedown", (e) => {
+  if (!editing) return status("Press Edit first.", true);
+  const lane = laneOf(sel), r = cv.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  const hit = pickPoint(lane, mx, my);
+  if (hit && e.shiftKey) { hit.ramp = hit.ramp === false ? true : false; live(); drawCurve(); return; }
+  if (hit) { drag = hit; return; }
+  const frame = xToFrame(mx);
+  const gain = clamp01(((1 - my / cv.clientHeight) * GMAX) / (lane.gain || 1));
+  lane.automation = [...(lane.automation || []), { frame, gain: Number(gain.toFixed(3)), ramp: !e.shiftKey }]
+    .sort((a, b) => a.frame - b.frame);
+  drag = lane.automation.find((p) => p.frame === frame);
+  live(); drawCurve();
+});
+
+window.addEventListener("mousemove", (e) => {
+  if (!drag) return;
+  const lane = laneOf(sel), r = cv.getBoundingClientRect();
+  drag.frame = xToFrame(e.clientX - r.left);
+  drag.gain = Number(clamp01(((1 - (e.clientY - r.top) / cv.clientHeight) * GMAX) / (lane.gain || 1)).toFixed(3));
+  lane.automation.sort((a, b) => a.frame - b.frame);
+  drawCurve();
+});
+window.addEventListener("mouseup", () => { if (drag) { drag = null; live(); } });
+
+// ── save ────────────────────────────────────────────────────────────────────────────────────────
+/**
+ * Export writes the mix to disk, and that written state becomes what Reset returns to.
+ *
+ * The server also has a proposal route, which writes a base-and-proposed document rather than
+ * overwriting. It has no button: it is for when something other than a person is driving the desk,
+ * and a second export-ish button next to this one only invites the wrong one being pressed.
+ */
+$("#export").onclick = async () => {
+  const r = await fetch("/api/mix", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(mix) });
+  const j = await r.json();
+  if (j.error) return status(j.error, true);
+  saved = snapshot();
+  status("Exported to " + j.path);
+};
+
+// ── meters, clock, playhead ─────────────────────────────────────────────────────────────────────
+const PEAK_HOLD = 1.1; // seconds
+
+/** Post-fader RMS of one lane, as a 0..1 meter position on a −60…0 dB scale. */
+function levelOf(chain) {
+  chain.an.getFloatTimeDomainData(chain.data);
+  let sum = 0;
+  for (let i = 0; i < chain.data.length; i++) sum += chain.data[i] * chain.data[i];
+  const rms = Math.sqrt(sum / chain.data.length);
+  if (rms < 1e-5) return 0;
+  return clamp01((20 * Math.log10(rms) + 60) / 60);
+}
+
+function tick() {
+  const t = video.currentTime || 0, f = Math.round(t * FPS);
+  const mm = String(Math.floor(t / 60)).padStart(2, "0");
+  $("#clock").textContent = `${mm}:${(t % 60).toFixed(2).padStart(5, "0")} · f${f}`;
+
+  if (mix) {
+    const now = ctx ? ctx.currentTime : 0;
+    document.querySelectorAll(".strip").forEach((el) => {
+      if (!el._lane) return;
+      const chain = chains.get(el._lane.id);
+      if (!chain) return;
+      const lv = playing ? levelOf(chain) : 0;
+
+      // LIVE is metered signal, not "in range" — a cut or soloed-out channel goes dark, which is
+      // the point of looking at the desk while it plays.
+      el.classList.toggle("live", lv > 0.02);
+      el._fill.style.height = (lv * 100) + "%";
+
+      if (lv >= chain.peak) { chain.peak = lv; chain.peakAt = now; }
+      else if (now - chain.peakAt > PEAK_HOLD) { chain.peak = Math.max(0, chain.peak - 0.02); }
+      el._peak.style.bottom = (chain.peak * 100) + "%";
+      el._peak.style.opacity = chain.peak > 0.02 ? 0.85 : 0;
+    });
+
+    // where we are in the cut
+    const total = sections.reduce((n, s) => n + s.frames, 0) || totalFrames();
+    $("#head").style.left = (f / total) * 100 + "%";
+    let here = null;
+    document.querySelectorAll(".sect").forEach((d) => {
+      const on = f >= d._s.start && f < d._s.start + d._s.frames;
+      d.classList.toggle("here", on);
+      if (on) here = d._s;
+    });
+    $("#where").textContent = here ? here.name : "—";
+
+    drawCurve();
+  }
+  requestAnimationFrame(tick);
+}
+tick();
+load();
+</script>

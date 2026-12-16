@@ -9,6 +9,7 @@
  *   GET /api/videos/:project   one record
  *   POST /api/videos/:project/review   append a verdict to that record
  *   GET /media/*               the rendered parts, and the full film
+ *   /api/edit/*                the SLOT MAKER (raw footage → slots) — see slotmaker-api.mjs
  *   GET /                      the built reviewer app (if built)
  *
  * Media is served with RANGE support because a browser will not scrub an mp4 without it — it sends
@@ -21,6 +22,8 @@ import { createReadStream, existsSync, readdirSync, readFileSync, statSync, writ
 import { createServer } from 'node:http';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { handleSlotmaker } from './slotmaker-api.mjs';
+import { handleEditor } from './editor-api.mjs';
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = resolve(APP, '..', '..');
@@ -101,7 +104,7 @@ function sendFile(res, file, range) {
   return createReadStream(file).pipe(res);
 }
 
-const server = createServer((req, res) => {
+const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
   const path = decodeURIComponent(url.pathname);
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -109,6 +112,10 @@ const server = createServer((req, res) => {
   if (req.method === 'OPTIONS') return send(res, 204, '');
 
   try {
+    if (await handleSlotmaker(req, res, path, sendFile)) return undefined;
+    // the EDITOR: video-bright's project editor, answered from files — see editor-api.mjs
+    if (await handleEditor(req, res, path)) return undefined;
+
     if (path === '/api/videos') return send(res, 200, findRecords());
 
     const one = /^\/api\/videos\/([^/]+)$/.exec(path);
@@ -146,8 +153,9 @@ const server = createServer((req, res) => {
       return undefined;
     }
 
-    if (path.startsWith('/media/')) {
-      const rel = normalize(path.slice('/media/'.length)).replace(/^(\.\.[/\\])+/, '');
+    // /uploads/ is the editor's name for the same files (it was copied from video-bright); same guard
+    if (path.startsWith('/media/') || path.startsWith('/uploads/')) {
+      const rel = normalize(path.slice(path.indexOf('/', 1) + 1)).replace(/^(\.\.[/\\])+/, '');
       for (const root of MEDIA_ROOTS) {
         const file = resolve(root, rel);
         if (!file.startsWith(root + sep)) continue;      // no escaping the root

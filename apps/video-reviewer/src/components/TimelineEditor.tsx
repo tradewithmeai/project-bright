@@ -29,6 +29,12 @@ interface TimelineEditorProps {
     trim_start_seconds?: number | null;
     trim_end_seconds?: number | null;
   }) => void;
+  /** A film's parts are its code: no trim handles, and the timeline fits the whole film on open. */
+  readOnly?: boolean;
+  /** Where the film player is, in seconds: drawn as a playhead across the ruler and track. */
+  playheadSeconds?: number | null;
+  /** Clicking the ruler moves the film player there. */
+  onSeek?: (seconds: number) => void;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -36,8 +42,9 @@ const BASE_PX_PER_SEC = 60;
 const CARD_HEIGHT = 76;
 const RULER_HEIGHT = 28;
 const HANDLE_W = 10;
-const ZOOM_LEVELS = [0.5, 0.75, 1, 1.5, 2];
-const ZOOM_LABELS = ['50%', '75%', '100%', '150%', '200%'];
+// 2–25% added for whole films (a 7-minute film is 26,000 px wide at 100%)
+const ZOOM_LEVELS = [0.02, 0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2];
+const ZOOM_LABELS = ['2%', '5%', '10%', '25%', '50%', '75%', '100%', '150%', '200%'];
 
 // ─── Drag types ───────────────────────────────────────────────────────────────
 type DragType = 'still-right' | 'video-left' | 'video-right';
@@ -117,6 +124,9 @@ export function TimelineEditor({
   onSlotSelect,
   onDurationChange,
   onTrimChange,
+  readOnly = false,
+  playheadSeconds = null,
+  onSeek,
 }: TimelineEditorProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -165,7 +175,7 @@ export function TimelineEditor({
 
   const ruleTicks = (() => {
     const ticks: { sec: number; major: boolean }[] = [];
-    const step = pxPerSec < 30 ? 5 : pxPerSec < 60 ? 2 : 1;
+    const step = pxPerSec < 4 ? 30 : pxPerSec < 8 ? 10 : pxPerSec < 30 ? 5 : pxPerSec < 60 ? 2 : 1;
     for (let s = 0; s <= Math.ceil(totalDuration) + 2; s += step) {
       ticks.push({ sec: s, major: s % (step * 5) === 0 });
     }
@@ -258,6 +268,25 @@ export function TimelineEditor({
   }
 
   const zoomIdx = ZOOM_LEVELS.findIndex(z => z >= zoom);
+
+  // a film opens fitted to the window, so the whole thing is visible at once
+  const fitted = useRef(false);
+  useEffect(() => {
+    if (readOnly && !fitted.current && slots.length) { fitted.current = true; handleFitToWindow(); }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readOnly, slots.length]);
+
+  // the operator scrolling the timeline (the scrollbar) pauses the playhead-follow for 4 s, so the two do not fight
+  const userScrolledAt = useRef(0);
+  const autoScroll = useRef(false);   // the follow's own scroll is not the operator's
+
+  // keep the playhead in view while the film plays — unless the operator scrolled the timeline in the last 4 s
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (playheadSeconds == null || !el || Date.now() - userScrolledAt.current < 4000) return;
+    const x = playheadSeconds * pxPerSec;
+    if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 40) { autoScroll.current = true; el.scrollLeft = Math.max(0, x - 80); }
+  }, [playheadSeconds, pxPerSec]);
   const { ready, notReady, missing, total } = summariseSlots(ordered);
 
   return (
@@ -345,7 +374,8 @@ export function TimelineEditor({
       {/* ── Scrollable timeline ──────────────────────────────────────────────── */}
       <div
         ref={scrollRef}
-        className="overflow-x-auto overflow-y-hidden"
+        onScroll={() => { if (autoScroll.current) autoScroll.current = false; else if (!dragging) userScrolledAt.current = Date.now(); }}
+        className="timeline-scroll overflow-x-auto overflow-y-hidden"
         style={{ cursor: dragging ? 'col-resize' : 'default' }}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -355,10 +385,14 @@ export function TimelineEditor({
           ref={containerRef}
           style={{ width: totalWidth, position: 'relative' }}
         >
+          {playheadSeconds != null && (
+            <div className="absolute top-0 bottom-0 w-0.5 bg-red-500 z-30 pointer-events-none" style={{ left: playheadSeconds * pxPerSec }} />
+          )}
           {/* ── Ruler ─────────────────────────────────────────────────────── */}
           <div
-            className="relative bg-gray-900 border-b border-gray-700"
+            className={`relative bg-gray-900 border-b border-gray-700 ${onSeek ? 'cursor-pointer' : ''}`}
             style={{ height: RULER_HEIGHT }}
+            onClick={onSeek ? (e) => onSeek(Math.max(0, (e.clientX - e.currentTarget.getBoundingClientRect().left) / pxPerSec)) : undefined}
           >
             {ruleTicks.filter(t => t.major).map(({ sec }) => (
               <div
@@ -531,7 +565,7 @@ export function TimelineEditor({
                   </div>
 
                   {/* ── Left drag handle (video in-point) ─────────────────── */}
-                  {slot.slot_type === 'video' && (
+                  {!readOnly && slot.slot_type === 'video' && (
                     <div
                       className={`absolute top-0 bottom-0 left-0 flex items-center justify-center
                         cursor-col-resize group z-20 hover:bg-indigo-500/20 transition-colors
@@ -553,7 +587,7 @@ export function TimelineEditor({
                   )}
 
                   {/* ── Right drag handle (still resize / video out-point) ── */}
-                  {!(slot.slot_type === 'video' && !slot.asset_duration_seconds) && (
+                  {!readOnly && !(slot.slot_type === 'video' && !slot.asset_duration_seconds) && (
                     <div
                       className={`
                         absolute top-0 bottom-0 right-0 flex items-center justify-center

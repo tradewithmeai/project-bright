@@ -1,0 +1,222 @@
+{
+  "schema": "mix_v1",
+  "composition": "SocialsPromo",
+  "fps": 30,
+  "master": {
+    "gain": 1,
+    "automation": []
+  },
+  "lanes": [
+    {
+      "id": "vo.intro",
+      "stem": "assets/socials-studio-promo/vo/intro.mp3",
+      "cue": 15,
+      "frames": 160,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.screenshot",
+      "stem": "assets/socials-studio-promo/vo/screenshot.mp3",
+      "cue": 195,
+      "frames": 109,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.publish",
+      "stem": "assets/socials-studio-promo/vo/publish.mp3",
+      "cue": 330,
+      "frames": 237,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.saopaulo",
+      "stem": "assets/socials-studio-promo/vo/saopaulo.mp3",
+      "cue": 615,
+      "frames": 288,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.saopaulo_gpt",
+      "stem": "assets/socials-studio-promo/vo/saopaulo_gpt.mp3",
+      "cue": 915,
+      "frames": 265,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.linel",
+      "stem": "assets/socials-studio-promo/vo/linel.mp3",
+      "cue": 1215,
+      "frames": 265,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.barrage_setup",
+      "stem": "assets/socials-studio-promo/vo/barrage_setup.mp3",
+      "cue": 1485,
+      "frames": 131,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.b1",
+      "stem": "assets/socials-studio-promo/vo/b1.mp3",
+      "cue": 1755,
+      "frames": 54,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.b2",
+      "stem": "assets/socials-studio-promo/vo/b2.mp3",
+      "cue": 1815,
+      "frames": 79,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.b3",
+      "stem": "assets/socials-studio-promo/vo/b3.mp3",
+      "cue": 1905,
+      "frames": 57,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.b4",
+      "stem": "assets/socials-studio-promo/vo/b4.mp3",
+      "cue": 1965,
+      "frames": 76,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.b5",
+      "stem": "assets/socials-studio-promo/vo/b5.mp3",
+      "cue": 2040,
+      "frames": 67,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.b6",
+      "stem": "assets/socials-studio-promo/vo/b6.mp3",
+      "cue": 2115,
+      "frames": 79,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.b7",
+      "stem": "assets/socials-studio-promo/vo/b7.mp3",
+      "cue": 2205,
+      "frames": 86,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.approve",
+      "stem": "assets/socials-studio-promo/vo/approve.mp3",
+      "cue": 2475,
+      "frames": 196,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.england",
+      "stem": "assets/socials-studio-promo/vo/england.mp3",
+      "cue": 2715,
+      "frames": 186,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.pipeline",
+      "stem": "assets/socials-studio-promo/vo/pipeline.mp3",
+      "cue": 2925,
+      "frames": 227,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.apology",
+      "stem": "assets/socials-studio-promo/vo/apology.mp3",
+      "cue": 3150,
+      "frames": 196,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.apology_list",
+      "stem": "assets/socials-studio-promo/vo/apology_list.mp3",
+      "cue": 3345,
+      "frames": 310,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "vo.endcard",
+      "stem": "assets/socials-studio-promo/vo/endcard.mp3",
+      "cue": 3675,
+      "frames": 277,
+      "channels": 1,
+      "gain": 1,
+      "automation": [],
+      "effects": []
+    },
+    {
+      "id": "music.bed",
+      "stem": "assets/socials-studio-promo/audio/music.mp3",
+      "cue": 0,
+      "frames": 3959,
+      "channels": 2,
+      "gain": 0.45,
+      "automation": [],
+      "effects": [],
+      "note": "Scored to the EDL. Section contour is drawn in the desk: the generator ignores relative loudness."
+    }
+  ]
+}

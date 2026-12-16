@@ -15,6 +15,12 @@ export function ReviewListPage() {
       <header className="border-b border-white/10 px-8 py-5 flex items-center gap-3">
         <span className="w-2.5 h-2.5 rounded-full bg-[#ff2e88] shadow-[0_0_14px_#ff2e88]" />
         <h1 className="font-mono tracking-[0.3em] text-sm text-[#e8eaf0]/90">PROJECT BRIGHT · REVIEWER</h1>
+        <Link to="/projects" className="ml-auto font-mono text-[11px] tracking-widest px-3 py-1.5 rounded border border-[#4ade80]/50 text-[#4ade80] bg-[#4ade80]/10 hover:bg-[#4ade80]/20">
+          EDITOR →
+        </Link>
+        <Link to="/edit" className="font-mono text-[11px] tracking-widest px-3 py-1.5 rounded border border-[#22d3ee]/50 text-[#22d3ee] bg-[#22d3ee]/10 hover:bg-[#22d3ee]/20">
+          SLOT MAKER →
+        </Link>
       </header>
 
       <main className="px-8 py-8">

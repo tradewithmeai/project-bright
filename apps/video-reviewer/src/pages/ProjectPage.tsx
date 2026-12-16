@@ -30,7 +30,7 @@ function toTimelineSlot(slot: Slot, assetMap: Map<number, Asset>): TimelineSlot 
     trim_end_seconds: slot.trim_end_seconds,
     selected_asset_id: slot.selected_asset_id,
     asset_duration_seconds: asset?.duration_seconds ?? null,
-    asset_file_path: asset?.file_path ?? null,
+    asset_file_path: asset?.thumbnail_path ?? asset?.file_path ?? null,
     asset_type: asset?.asset_type ?? null,
   };
 }
@@ -47,6 +47,16 @@ export function ProjectPage() {
   const [renderJobs, setRenderJobs] = useState<RenderJob[]>([]);
   const [renderLoading, setRenderLoading] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // A FILM (operator 2026-10-22: "i want to be able to watch the video from start to finish in the editor"): the joined
+  // film plays above the timeline, a playhead follows it, and clicking a part or the ruler moves it there
+  const filmRef = useRef<HTMLVideoElement>(null);
+  const [filmTime, setFilmTime] = useState<number | null>(null);
+  const seekFilm = useCallback((sec: number) => {
+    const v = filmRef.current;
+    if (!v) return;
+    v.currentTime = sec;
+    setFilmTime(sec);
+  }, []);
 
   // Asset map for enriching timeline slots
   const [assetMap, setAssetMap] = useState<Map<number, Asset>>(new Map());
@@ -89,6 +99,7 @@ export function ProjectPage() {
     } else if (!hasActive && pollRef.current) {
       clearInterval(pollRef.current);
       pollRef.current = null;
+      if (project?.film) { setAssetMap(new Map()); refresh(); }   // a film rebuild finished: new parts, new film
     }
     return () => {
       if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
@@ -147,8 +158,16 @@ export function ProjectPage() {
 
   const handleSelectSlotById = useCallback((slotId: number) => {
     const slot = slots.find(s => s.id === slotId) ?? null;
+    if (slot?.start_seconds != null) seekFilm(slot.start_seconds);
     setSelectedSlot(prev => prev?.id === slotId ? null : slot);
-  }, [slots]);
+  }, [slots, seekFilm]);
+
+  async function handleRerenderPart(slot: Slot) {
+    setRenderLoading(true);
+    try { await slotsApi.rerender(projectId, slot.id); await loadRenderJobs(); }
+    catch (err: unknown) { alert(err instanceof Error ? err.message : 'could not start the re-render'); }
+    finally { setRenderLoading(false); }
+  }
 
   const handleDurationChange = useCallback(async (slotId: number, newDuration: number) => {
     try {
@@ -186,6 +205,10 @@ export function ProjectPage() {
   }
 
   const timelineSlots = slots.map(s => toTimelineSlot(s, assetMap));
+  const film = project.film?.file ? project.film : null;
+  const playing = film && filmTime != null
+    ? [...slots].reverse().find(s => (s.start_seconds ?? Infinity) <= filmTime + 0.001) ?? null
+    : null;
 
   return (
     <div className="min-h-screen flex flex-col bg-gray-950">
@@ -238,6 +261,24 @@ export function ProjectPage() {
 
         {/* Main content area */}
         <main className="flex-1 overflow-y-auto p-4 min-w-0">
+          {film && (
+            <div className="mb-4 rounded-lg border border-gray-800 bg-black overflow-hidden">
+              <video
+                ref={filmRef}
+                key={film.file}
+                src={`/uploads/${film.file}`}
+                controls
+                preload="metadata"
+                className="w-full max-h-[52vh] bg-black"
+                onTimeUpdate={e => setFilmTime(e.currentTarget.currentTime)}
+                onSeeked={e => setFilmTime(e.currentTarget.currentTime)}
+              />
+              <div className="flex items-center gap-3 px-3 py-1.5 bg-gray-900 text-xs text-gray-400">
+                <span className="font-mono">{film.version ?? 'film'}</span>
+                {playing && <span>▶ <span className="text-gray-200">{playing.role_label}</span></span>}
+              </div>
+            </div>
+          )}
           {viewMode === 'timeline' ? (
             <div data-demo="timeline-editor">
             <TimelineEditor
@@ -246,13 +287,16 @@ export function ProjectPage() {
               onSlotSelect={handleSelectSlotById}
               onDurationChange={handleDurationChange}
               onTrimChange={handleTrimChange}
+              readOnly={!!film}
+              playheadSeconds={film ? filmTime : null}
+              onSeek={film ? seekFilm : undefined}
             />
             </div>
           ) : (
             <StoryboardStrip
               slots={slots}
               selectedSlotId={selectedSlot?.id ?? null}
-              onSelectSlot={handleSelectSlot}
+              onSelectSlot={(s) => { if (s.start_seconds != null) seekFilm(s.start_seconds); handleSelectSlot(s); }}
               assetMap={assetMap}
             />
           )}
@@ -266,21 +310,34 @@ export function ProjectPage() {
                 const isActive = renderJobs.some(j => j.status === 'queued' || j.status === 'rendering');
                 return (
                   <div className="flex gap-2 mb-3">
+                    {film && selectedSlot && (
+                      <button
+                        onClick={() => handleRerenderPart(selectedSlot)}
+                        disabled={renderLoading || isActive}
+                        className="px-4 py-2 rounded bg-amber-700 hover:bg-amber-600 disabled:opacity-40
+                          text-xs font-medium transition-colors"
+                        title="Render only this part again, then re-join the film"
+                      >
+                        Re-render {selectedSlot.role_label}
+                      </button>
+                    )}
                     <button
                       onClick={() => handleCreateRender('preview')}
                       disabled={renderLoading || isActive}
                       className="px-4 py-2 rounded bg-indigo-700 hover:bg-indigo-600 disabled:opacity-40
                         text-xs font-medium transition-colors"
+                      title={film ? 'Re-render only the parts whose script or code changed, then re-join the film' : undefined}
                     >
-                      Generate Preview
+                      {film ? 'Rebuild changed parts' : 'Generate Preview'}
                     </button>
                     <button
                       onClick={() => handleCreateRender('final')}
                       disabled={renderLoading || isActive}
                       className="px-4 py-2 rounded bg-green-800 hover:bg-green-700 disabled:opacity-40
                         text-xs font-medium transition-colors"
+                      title={film ? 'Rebuild, then save the film and its subtitles to the finals folder as the next draft' : undefined}
                     >
-                      Generate Final
+                      {film ? 'Rebuild + save to finals' : 'Generate Final'}
                     </button>
                     {isActive && (
                       <span className="text-xs text-yellow-400 self-center">Render in progress…</span>
@@ -289,7 +346,9 @@ export function ProjectPage() {
                 );
               })()}
 
-              <p className="text-xs text-gray-600 mb-3">Rendering may take a minute for large projects.</p>
+              <p className="text-xs text-gray-600 mb-3">
+                {film ? 'Only the parts that changed are re-rendered; a single part takes a few minutes.' : 'Rendering may take a minute for large projects.'}
+              </p>
 
               {renderJobs.length > 0 && (
                 <div className="space-y-2">
@@ -298,8 +357,9 @@ export function ProjectPage() {
                       <span className={`px-1.5 py-0.5 rounded font-medium ${
                         job.render_mode === 'final' ? 'bg-green-900 text-green-300' : 'bg-indigo-900 text-indigo-300'
                       }`}>
-                        {job.render_mode}
+                        {job.part ? `part · ${job.part}` : job.render_mode}
                       </span>
+                      {job.version && <span className="font-mono text-gray-400">{job.version}</span>}
                       <span className={`px-1.5 py-0.5 rounded font-medium ${
                         job.status === 'complete'  ? 'bg-blue-900 text-blue-300'     :
                         job.status === 'failed'    ? 'bg-red-900 text-red-300'       :

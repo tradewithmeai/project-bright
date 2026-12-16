@@ -33,6 +33,7 @@ export function SlotCard({ slot, selected, onClick, asset, 'data-demo': dataDemo
           asset.asset_type === 'video' ? (
             <video
               src={`/uploads/${asset.file_path}`}
+              poster={asset.thumbnail_path ? `/uploads/${asset.thumbnail_path}` : undefined}
               className="w-full h-full object-cover"
               muted
               preload="metadata"

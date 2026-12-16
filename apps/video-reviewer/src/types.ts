@@ -66,9 +66,13 @@ export interface Project {
   updated_at: string;
   assigned_users?: AssignedUser[];
   slot_progress?: { total: number; briefed: number };
+  /** A film rendered in parts (editor-films.mjs): the joined film, playable start to finish in the editor. */
+  film?: { file: string | null; fps: number; frames: number | null; version: string | null };
 }
 
 export interface Slot {
+  /** A film's part: where it starts in the film, in seconds. */
+  start_seconds?: number;
   id: number;
   project_id: number;
   slot_key: string;
@@ -164,4 +168,8 @@ export interface RenderJob {
   error_message: string | null;
   created_at: string;
   updated_at: string;
+  /** A film rebuild: the one part re-rendered (null = every part that changed), the new version, its finals copy. */
+  part?: string | null;
+  version?: string;
+  finals?: string;
 }
