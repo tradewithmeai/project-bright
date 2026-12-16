@@ -74,3 +74,4 @@ studio/brand-packs/*/report.md
 # hand-maintained exclude list is a weaker guarantee than the file simply not being in the tree,
 # and the tree is about to be frozen for a clean public history.
 /RELEASE_*.md
+motion/tools/unity-bridge/.build/

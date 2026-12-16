@@ -1,0 +1,110 @@
+// project-bright · unity-bridge · render_clip (TEMPLATE)
+// -----------------------------------------------------------------------------
+// Renders an imported Unity model's AnimationClip to a PNG frame sequence for the
+// Remotion engine->Remotion bridge composite (BridgeSpinCube, engine="unity").
+//
+// This is a TEMPLATE. render-clip.mjs substitutes the placeholder tokens from a bridge job
+// and writes a generated .cs; that generated code is what you paste into the Unity
+// MCP `execute_code` tool (compiler=codedom). Do NOT hand-edit the generated copy —
+// edit this .tmpl and regenerate.
+//
+// Constraints baked in (learned the hard way, keep them):
+//   * codedom == C#6 only: NO `is X y` pattern matching -> use `as` + null checks.
+//   * `Object` is ambiguous -> always qualify `UnityEngine.Object`.
+//   * Statements-only body ending in `return` (no top-level class/JsonUtility) —
+//     execute_code wraps this in a method, so a local class won't compile.
+//   * SRP-correct render via RenderPipeline.StandardRequest, with a built-in
+//     RP fallback to cam.Render() so it works whether or not URP is active.
+// -----------------------------------------------------------------------------
+string MODEL = "%%MODELPATH%%";        // Unity asset path, e.g. Assets/Models/Foo/Foo.fbx
+string CLIPNAME = "%%CLIPNAME%%";      // "" = first AnimationClip found in the model
+string OUTDIR = "%%OUTDIR%%";          // absolute path, forward slashes
+int FRAMES = %%FRAMES%%;
+int W = %%WIDTH%%;
+int H = %%HEIGHT%%;
+float FOV = %%FOV%%f;
+Vector3 CAMPOS = new Vector3(%%CAMPX%%f, %%CAMPY%%f, %%CAMPZ%%f);
+Vector3 CAMLOOK = new Vector3(%%LOOKX%%f, %%LOOKY%%f, %%LOOKZ%%f);
+Color BG = new Color(%%BGR%%f, %%BGG%%f, %%BGB%%f, %%BGA%%f);
+
+UnityEngine.Object[] assets = UnityEditor.AssetDatabase.LoadAllAssetsAtPath(MODEL);
+if (assets == null || assets.Length == 0) return "ERR: no assets at " + MODEL;
+GameObject prefab = null;
+AnimationClip clip = null;
+for (int i = 0; i < assets.Length; i++) {
+  GameObject g = assets[i] as GameObject;
+  if (g != null && prefab == null) prefab = g;
+  AnimationClip c = assets[i] as AnimationClip;
+  if (c != null) {
+    if (CLIPNAME == "") { if (clip == null) clip = c; }
+    else if (c.name == CLIPNAME) clip = c;
+  }
+}
+if (prefab == null) return "ERR: no GameObject in " + MODEL;
+if (clip == null) return "ERR: no matching AnimationClip in " + MODEL;
+
+GameObject inst = UnityEngine.Object.Instantiate(prefab);
+inst.hideFlags = HideFlags.HideAndDontSave;
+
+GameObject camGo = new GameObject("__bridge_cam");
+camGo.hideFlags = HideFlags.HideAndDontSave;
+Camera cam = camGo.AddComponent<Camera>();
+cam.clearFlags = CameraClearFlags.SolidColor;
+cam.backgroundColor = BG;
+cam.fieldOfView = FOV;
+camGo.transform.position = CAMPOS;
+camGo.transform.LookAt(CAMLOOK);
+
+GameObject lightGo = new GameObject("__bridge_light");
+lightGo.hideFlags = HideFlags.HideAndDontSave;
+Light lt = lightGo.AddComponent<Light>();
+lt.type = LightType.Directional;
+lt.intensity = 1.1f;
+lightGo.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
+
+System.IO.Directory.CreateDirectory(OUTDIR);
+RenderTexture rt = new RenderTexture(W, H, 24, RenderTextureFormat.ARGB32);
+rt.Create();
+Texture2D tex = new Texture2D(W, H, TextureFormat.ARGB32, false);
+float len = clip.length > 0f ? clip.length : 1f;
+int written = 0;
+string mode = "srp";
+for (int f = 1; f <= FRAMES; f++) {
+  float t = len * (float)(f - 1) / (float)FRAMES; // [0,len) so the loop is seamless
+  clip.SampleAnimation(inst, t);
+
+  bool ok = false;
+  try {
+    UnityEngine.Rendering.RenderPipeline.StandardRequest req = new UnityEngine.Rendering.RenderPipeline.StandardRequest();
+    req.destination = rt;
+    if (UnityEngine.Rendering.RenderPipeline.SupportsRenderRequest(cam, req)) {
+      UnityEngine.Rendering.RenderPipeline.SubmitRenderRequest(cam, req);
+      ok = true;
+    }
+  } catch (System.Exception) { ok = false; }
+  if (!ok) {
+    mode = "builtin";
+    cam.targetTexture = rt;
+    cam.Render();
+    cam.targetTexture = null;
+  }
+
+  RenderTexture prev = RenderTexture.active;
+  RenderTexture.active = rt;
+  tex.ReadPixels(new Rect(0, 0, W, H), 0, 0);
+  tex.Apply();
+  RenderTexture.active = prev;
+
+  byte[] png = tex.EncodeToPNG();
+  System.IO.File.WriteAllBytes(OUTDIR + "/frame_" + f.ToString("D4") + ".png", png);
+  written++;
+}
+
+UnityEngine.Object.DestroyImmediate(inst);
+UnityEngine.Object.DestroyImmediate(camGo);
+UnityEngine.Object.DestroyImmediate(lightGo);
+UnityEngine.Object.DestroyImmediate(tex);
+rt.Release();
+UnityEngine.Object.DestroyImmediate(rt);
+
+return "OK model=" + System.IO.Path.GetFileNameWithoutExtension(MODEL) + " clip=" + clip.name + " mode=" + mode + " frames=" + written + " out=" + OUTDIR;

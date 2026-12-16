@@ -39,6 +39,7 @@ import {
 } from "./templates/vertical_advert";
 import { calculateMetadata } from "./calculate-metadata/calculate-metadata";
 import { schema } from "./calculate-metadata/schema";
+import { BridgeSpinCube, BRIDGE_FRAMES } from "./templates/bridge/BridgeSpinCube";
 
 export const RemotionRoot = () => {
   return (
@@ -222,6 +223,11 @@ export const RemotionRoot = () => {
         durationInFrames={AI_TOP5_TOTAL_FRAMES}
         defaultProps={{}}
       />
+
+      {/* Engine bridge: a 3D clip rendered in Blender or Unity to a PNG sequence, composited here.
+          Frames come from motion/tools/unity-bridge (Unity) or a Blender render into public/bridge/. */}
+      <Composition id="BridgeSpinCube" component={BridgeSpinCube} fps={30} width={1080} height={1920} durationInFrames={BRIDGE_FRAMES} defaultProps={{ engine: "blender" as const }} />
+      <Composition id="BridgeSpinCubeUnity" component={BridgeSpinCube} fps={30} width={1080} height={1920} durationInFrames={BRIDGE_FRAMES} defaultProps={{ engine: "unity" as const }} />
 
     </>
   );
